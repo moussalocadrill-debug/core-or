@@ -1,0 +1,80 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Core Orientation</title><style>
+:root{--bg:#e9ebe6;--card:#fff;--ink:#1d2a2e;--go:#1f7a4d;--stop:#b3261e;--line:#8a948f}
+@media(prefers-color-scheme:dark){:root{--bg:#121a1d;--card:#1d282c;--ink:#eef2ef}}
+body{margin:0;padding:12px;background:var(--bg);color:var(--ink);font:17px system-ui,sans-serif}
+section{background:var(--card);padding:12px;margin-bottom:10px;border-radius:6px}
+h2{font-size:18px;margin:0 0 8px}
+button,input{font:inherit;padding:12px;border-radius:6px;border:1px solid var(--line);width:100%;box-sizing:border-box;margin-top:6px}
+button{background:var(--ink);color:var(--card);border:0}
+.go{background:var(--go);color:#fff}.stop{background:var(--stop);color:#fff}
+.row{display:flex;justify-content:space-between;padding:3px 0}
+b{direction:ltr}svg{display:block;width:80%;max-width:300px;margin:auto}
+</style></head><body>
+<button onclick="connect()">تكونيكتا بالبلوتوث</button>
+<section><h2>Real time</h2>
+<div class="row">Inclination (من الأفقي)<b id="inc">-</b></div>
+<div class="row">Toolface<b id="tf">-</b></div>
+<div class="row">G<b id="g">-</b></div>
+<div class="row">البطارية<b id="bat">-</b></div>
+<div class="row">الحالة<b id="st">ما متصلش</b></div></section>
+<section><h2>الخدمة</h2>
+<button onclick="start()">Start survey</button>
+<input id="depth" type="number" step="0.01" placeholder="العمق (m)">
+<button class="go" id="shotBtn" onclick="shot()">Shot</button></section>
+<section><h2>Shots</h2><div id="list"></div>
+<button onclick="exportCsv()">Export CSV</button>
+<button class="stop" onclick="erase()">مسح ذاكرة الجهاز</button></section>
+<section><h2>Orientation</h2><div id="msg">ختار shot من اللائحة</div>
+<svg viewBox="-110 -110 220 220"><circle r="95" fill="none" stroke="currentColor" stroke-width="3"/>
+<circle cy="-95" r="7" fill="currentColor"/>
+<line id="needle" y2="-90" stroke="currentColor" stroke-width="5"/></svg>
+<button class="go" onclick="mark()">Mark</button></section>
+<script>
+const $=id=>document.getElementById(id);
+let shots=JSON.parse(localStorage.getItem('shots')||'[]'),sel=-1,live=null;
+const now=()=>Math.floor(Date.now()/1000);
+const save=()=>{localStorage.setItem('shots',JSON.stringify(shots));draw()};
+const U=n=>'6e40000'+n+'-b5a3-f393-e0a9-e50e24dcca9e';
+let rx=null,done=null,queue=Promise.resolve();
+async function connect(){try{
+const dev=await navigator.bluetooth.requestDevice({filters:[{services:[U(1)]}]});
+dev.addEventListener('gattserverdisconnected',()=>rx=null);
+const svc=await(await dev.gatt.connect()).getPrimaryService(U(1));
+const tx=await svc.getCharacteristic(U(3));await tx.startNotifications();
+tx.addEventListener('characteristicvaluechanged',e=>done&&done(JSON.parse(new TextDecoder().decode(e.target.value))));
+rx=await svc.getCharacteristic(U(2))}catch(e){alert('ما تكونيكطاش: '+e.message)}}
+function api(c){const p=queue.then(async()=>{if(!rx)throw 0;
+const wait=new Promise((ok,no)=>{const k=setTimeout(no,60000);done=r=>{clearTimeout(k);ok(r)}});
+await rx.writeValue(new TextEncoder().encode(c));const r=await wait;if(r.err)throw 0;return r});
+queue=p.catch(()=>{});return p}
+async function start(){try{await api('t'+now());alert('بدا التسجيل. هبط الجهاز')}catch(e){alert('ما قدرش يبدا: تأكد من البلوتوث و SD')}}
+function shot(){const d=$('depth').value;if(!d)return alert('دخل العمق');
+shots.push({t:now(),d:d});save();
+let s=20;const b=$('shotBtn');b.disabled=true;
+const i=setInterval(()=>{b.textContent='ما تحركش الجهاز '+(--s);if(!s){clearInterval(i);b.disabled=false;b.textContent='Shot'}},1000)}
+function draw(){$('list').innerHTML='';shots.forEach((s,i)=>{const b=document.createElement('button');
+b.textContent=s.d+' m | '+new Date(s.t*1000).toLocaleTimeString()+(s.n?' | TF '+s.tf.toFixed(1)+'°':' | برك باش تجيبو')+(s.mark?' ✓':'');
+b.onclick=()=>pick(i);$('list').appendChild(b)})}
+async function pick(i){const s=shots[i];if(now()<s.t+21)return alert('تسنى حتى يسالي الـshot');
+if(!s.n){try{const r=await api('s'+s.t);if(r.n<10)return alert('ما كاينش قياس مستقر فهاد الوقت');Object.assign(s,r);save()}catch(e){return alert('ما قدرش يجيب من الجهاز')}}
+sel=i;turn()}
+function turn(){if(sel<0||!live)return;const s=shots[sel];
+let d=((live.tf-s.tf+540)%360)-180;
+$('needle').setAttribute('transform','rotate('+d+')');
+const ok=Math.abs(d)<2;$('needle').setAttribute('stroke',ok?'#2ea866':'currentColor');
+$('msg').textContent=Math.abs(s.inc)>85?'البئر قريب للعمودي: النتيجة ما موثوقاش':ok?'وقف! علم الجهة التحتانية':'دور التيوب: '+d.toFixed(0)+'°'}
+function mark(){if(sel<0||!live||Math.abs(((live.tf-shots[sel].tf+540)%360)-180)>=2)return alert('وصل الإبرة للنقطة أولا');shots[sel].mark=now();save()}
+function exportCsv(){let c='depth_m,time,inclination,toolface,g,marked\n';
+shots.forEach(s=>c+=[s.d,new Date(s.t*1000).toISOString(),s.inc??'',s.tf??'',s.g??'',s.mark?'yes':'no'].join()+'\n');
+const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c]));a.download='shots.csv';a.click()}
+async function erase(){if(!confirm('تمسح كلشي من الجهاز؟ جيب الـshots قبل'))return;try{await api('e')}catch(e){alert('ما تمسحش')}}
+async function poll(){try{live=await api('d');
+$('inc').textContent=live.imu?live.inc.toFixed(1)+'°':'خطأ MPU';
+$('tf').textContent=live.imu?live.tf.toFixed(1)+'°':'-';
+$('g').textContent=live.g.toFixed(3)+(Math.abs(live.g-1)>0.1?' !':'');
+$('bat').textContent=live.bat.toFixed(2)+' V';
+$('st').textContent=!live.sd?'خطأ SD':live.rec?'كيسجل':'متصل';turn()}
+catch(e){live=null;$('st').textContent='ما متصلش'}setTimeout(poll,500)}
+draw();poll();
+</script></body></html>
